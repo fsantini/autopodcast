@@ -45,6 +45,7 @@ If a week yields fewer than `min_sources` usable papers, no episode is made and 
 | For | You need |
 |---|---|
 | The pipeline | Linux (or macOS), **Python 3.13**, `cron`, and disk space: PDFs and audio stay under `data/`, up to a few hundred MB per episode, so delete old `data/pdfs/` and `data/episodes/` folders when you need the space |
+| Intro/outro music (optional) | `ffmpeg` and `ffprobe` on the `PATH` (`sudo apt install ffmpeg`) |
 | NotebookLM | A Google account (a dedicated one is recommended) |
 | Screening | An [OpenRouter](https://openrouter.ai) API key with a little credit (screening 500 abstracts costs a fraction of a cent) |
 | The website | Web hosting with **PHP 7.4+** (developed on 8.x), **MySQL or MariaDB**, and Apache with `.htaccess` enabled and `mod_rewrite`. Nginx works with the notes [below](#a-note-on-nginx) |
@@ -198,6 +199,31 @@ site:
 
 Uploads are chunked, resumable and verified with a SHA-256 checksum, so the size limits of your hosting do not matter. Use the exact address of `upload.php`: if your site redirects (for example to `www.`), the client follows redirects within the same site, but it warns you to correct the address.
 
+### Intro and outro music
+
+```yaml
+music:
+  intro: music/intro.mp3     # relative to the project folder; leave out for no intro
+  outro: music/outro.mp3     # leave out for no outro
+  crossfade_seconds: 0       # overlap between music and voices; 0 = one after the other
+  intro_silence_seconds: 0   # silence at the very start
+  outro_silence_seconds: 2   # silence at the very end
+  intro_gain_db: 0           # volume change of the intro, e.g. -6 if it is louder than the voices
+  outro_gain_db: 0           # volume change of the outro
+  bitrate: 128k              # AAC bitrate of the final episode
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `intro`, `outro` | none | Audio files (mp3, m4a, wav, ...) played before and after the episode |
+| `crossfade_seconds` | `0` | Overlap between music and voices (clamped to half the shorter piece) |
+| `intro_silence_seconds` | `0` | Silence before the intro music, or before the voices when there is no intro |
+| `outro_silence_seconds` | `0` | Silence after the outro music, or after the voices when there is no outro |
+| `intro_gain_db`, `outro_gain_db` | `0` | Volume change (dB) of the intro and of the outro; the voices are never changed |
+| `bitrate` | `128k` | AAC bitrate of the stitched episode |
+
+The silences also work without any music. To try settings by ear, use `podcast music <audio file or episode folder> -o <out.m4a>` with `--intro`/`--outro` (a file or `none`), `--intro-gain-db`, `--outro-gain-db`, `--crossfade`, `--intro-silence`, `--outro-silence` and `--bitrate`, plus `--short` for a quick preview (intro, first 30 s and last 30 s of the voices, outro); anything not given comes from `config.yaml`. For an episode folder it uses the original NotebookLM audio (`voice.m4a` once music was added). It only writes the output file (default `data/music_test.m4a`) and refuses the names `episode.m4a`/`episode.mp3`. The music is added with `ffmpeg` right before the upload (`run --publish` and `podcast publish`). The NotebookLM audio is kept as `voice.m4a` next to the new `episode.m4a`, and `duration_seconds` in `episode.json` is updated. Each episode is stitched only once: a failed upload resumes with the same file, and episodes that are already published are never changed (a different file would be published as a new episode). If ffmpeg or a music file is missing, publishing fails with a clear error and the episode stays waiting; nothing is uploaded without the music.
+
 ---
 
 ## Running the pipeline
@@ -211,6 +237,11 @@ venv3.13/bin/podcast run --topic "MSK MRI" --until screen --no-state   # dry run
 venv3.13/bin/podcast run --topic "MSK MRI" --until fetch               # ... and download the PDFs
 venv3.13/bin/podcast publish                             # upload every built-but-unpublished episode
 venv3.13/bin/podcast publish data/episodes/<run>/<topic> # upload one specific episode folder
+
+# try intro/outro settings by ear (settings from config.yaml, overridden by the options; publishes nothing)
+venv3.13/bin/podcast music data/episodes/<run>/<topic> -o data/try1.m4a --intro-gain-db -10 --outro-silence 3
+venv3.13/bin/podcast music data/episodes/<run>/<topic> -o data/try2.m4a --short   # intro, 30 s + 30 s of voices, outro
+venv3.13/bin/podcast music some_audio.m4a --intro none --outro music/outro.mp3 --crossfade 2
 ```
 
 `--topic` must match a topic `name` exactly. The exit code is 1 if any topic or upload failed. Add `-v` (before the subcommand) for debug output and `--config other.yaml` to use another configuration.
@@ -397,7 +428,7 @@ Menu names on Spotify's site change from time to time; follow its on-screen word
 
 ```
 src/podcast/        the pipeline: sources/ (Europe PMC, OpenAlex, arXiv, bioRxiv), dedupe.py, screen.py,
-                    fetch_pdf.py, notebook.py, publish.py, pipeline.py, state.py, cli.py
+                    fetch_pdf.py, notebook.py, audio.py, publish.py, pipeline.py, state.py, cli.py
 site/               the PHP website: upload.php, feed.php, index.php, lib.php, schema.sql, assets/, media/, incoming/
 deploy/             cron scripts: run_topic.sh, keepalive.sh, crontab.example
 tests/              pytest suite (no network needed): venv3.13/bin/pytest -q

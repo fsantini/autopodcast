@@ -5,7 +5,8 @@ import logging
 import sys
 import uuid
 
-from .config import load_config
+from .audio import render, source_audio
+from .config import MusicConfig, load_config
 from pathlib import Path
 
 from .pipeline import publish_dir, run_topic
@@ -44,6 +45,35 @@ def _publish_command(cfg, state, args) -> int:
     return 0 if all(ok) else 1
 
 
+SHORT_EXCERPT = 30.0  # seconds of voice kept at each end by `podcast music --short`
+
+
+def _music_command(cfg, args) -> int:
+    """Stitch music onto one audio file with config.yaml's settings, overridden by the command-line options."""
+    over = {k: v for k, v in {
+        "intro": args.intro, "outro": args.outro, "intro_gain_db": args.intro_gain_db,
+        "outro_gain_db": args.outro_gain_db, "crossfade_seconds": args.crossfade,
+        "intro_silence_seconds": args.intro_silence, "outro_silence_seconds": args.outro_silence,
+        "bitrate": args.bitrate}.items() if v is not None}
+    for k in ("intro", "outro"):
+        if k in over:  # a path typed on the command line is relative to the current folder
+            over[k] = None if over[k].lower() in ("none", "off") else Path(over[k]).resolve()
+    music = MusicConfig.model_validate(cfg.music.model_dump() | over)
+    output = args.output or cfg.data_dir / "music_test.m4a"
+    try:
+        voice = source_audio(args.input)
+        duration = render(voice, output, music, SHORT_EXCERPT if args.short else None)
+    except (PublishError, OSError) as e:
+        logging.getLogger("podcast").error("%s", e)
+        return 1
+    print(f"input:    {voice}")
+    print(f"settings: intro={music.intro} outro={music.outro} gain={music.intro_gain_db:g}/{music.outro_gain_db:g}dB "
+          f"crossfade={music.crossfade_seconds:g}s silence={music.intro_silence_seconds:g}s/"
+          f"{music.outro_silence_seconds:g}s bitrate={music.bitrate}")
+    print(f"output:   {output.resolve()} ({duration:.2f}s{', short preview' if args.short else ''})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="podcast")
     ap.add_argument("--config", default=None)
@@ -63,11 +93,28 @@ def main(argv: list[str] | None = None) -> int:
     pb = sub.add_parser("publish", help="upload built episodes to the site (default: all that are not published yet)")
     pb.add_argument("dirs", nargs="*", type=Path, help="episode folders (containing episode.json); default: pending ones")
     pb.add_argument("--topic", default=None, help="only pending episodes of this topic")
+    m = sub.add_parser("music", help="try intro/outro settings: stitch music onto an audio file (writes only --output)",
+                       description="Defaults come from the music: section of config.yaml; options override them. "
+                                   "Nothing is published and the input is never changed.")
+    m.add_argument("input", type=Path, help="an audio file, or an episode folder (its original NotebookLM audio)")
+    m.add_argument("-o", "--output", type=Path, default=None, help="output .m4a (default: <data_dir>/music_test.m4a)")
+    m.add_argument("--intro", help="intro file, or 'none'")
+    m.add_argument("--outro", help="outro file, or 'none'")
+    m.add_argument("--intro-gain-db", type=float, help="volume change of the intro")
+    m.add_argument("--outro-gain-db", type=float, help="volume change of the outro")
+    m.add_argument("--crossfade", type=float, help="overlap between music and voices, seconds")
+    m.add_argument("--intro-silence", type=float, help="silence at the start, seconds")
+    m.add_argument("--outro-silence", type=float, help="silence at the end, seconds")
+    m.add_argument("--bitrate", help="AAC bitrate, e.g. 128k")
+    m.add_argument("--short", action="store_true",
+                   help=f"quick preview: only the first and last {SHORT_EXCERPT:g} s of the voice between the music")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
     cfg = load_config(args.config)
+    if args.cmd == "music":
+        return _music_command(cfg, args)
     topics = [t for t in cfg.topics if args.topic in (None, t.name)]
     if not topics:
         sys.exit(f"no such topic: {args.topic}")

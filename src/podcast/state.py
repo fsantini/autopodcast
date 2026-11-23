@@ -59,6 +59,11 @@ class State:
         rows = self.db.execute("SELECT run_id, topic, dir FROM episodes WHERE status='built' ORDER BY updated")
         return [(r[0], r[1], Path(r[2])) for r in rows]
 
+    def is_published(self, directory: Path) -> bool:
+        row = self.db.execute("SELECT 1 FROM episodes WHERE dir=? AND status='published'",
+                              (str(directory.resolve()),)).fetchone()
+        return row is not None
+
     def mark_published(self, directory: Path) -> int:
         cur = self.db.execute("UPDATE episodes SET status='published', updated=CURRENT_TIMESTAMP WHERE dir=?",
                               (str(Path(directory).resolve()),))

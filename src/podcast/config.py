@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -68,6 +68,40 @@ class SiteConfig(BaseModel):
         return self.upload_url or require_env("SITE_UPLOAD_URL")
 
 
+class MusicConfig(BaseModel):
+    """Intro/outro music and leading/trailing silence added to each episode right before it is uploaded (ffmpeg)."""
+
+    intro: Path | None = None  # relative paths are resolved against the project root
+    outro: Path | None = None
+    crossfade_seconds: float = Field(0, ge=0)  # 0 = play one after the other
+    intro_silence_seconds: float = Field(0, ge=0)  # silence at the very start (before the intro, or the voices)
+    outro_silence_seconds: float = Field(0, ge=0)  # silence at the very end (after the outro, or the voices)
+    intro_gain_db: float = 0  # volume change of the intro only (e.g. -6 if it is much louder than the voices)
+    outro_gain_db: float = 0  # volume change of the outro only
+    bitrate: str = "128k"  # AAC bitrate of the stitched episode
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_shared_gain(cls, data):
+        if isinstance(data, dict) and "gain_db" in data:  # would otherwise be ignored silently
+            raise ValueError("music.gain_db was split into intro_gain_db and outro_gain_db")
+        return data
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.intro or self.outro or self.intro_silence_seconds or self.outro_silence_seconds)
+
+    @staticmethod
+    def _resolve(p: Path | None) -> Path | None:
+        return None if p is None else (p if p.is_absolute() else ROOT / p)
+
+    def intro_path(self) -> Path | None:
+        return self._resolve(self.intro)
+
+    def outro_path(self) -> Path | None:
+        return self._resolve(self.outro)
+
+
 class Config(BaseModel):
     window_days: int = 7
     licenses: list[str] | None = None  # None = any open-access paper; else e.g. [cc0, cc-by]
@@ -80,6 +114,7 @@ class Config(BaseModel):
     screening: ScreeningConfig = Field(default_factory=ScreeningConfig)
     notebooklm: NotebookLMConfig = Field(default_factory=NotebookLMConfig)
     site: SiteConfig = Field(default_factory=SiteConfig)
+    music: MusicConfig = Field(default_factory=MusicConfig)
     topics: list[Topic]
 
 

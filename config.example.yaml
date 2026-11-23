@@ -28,6 +28,18 @@ site:
   chunk_mb: 8        # max size of one upload request (the server may lower it)
   retries: 4
 
+# Optional intro/outro music and leading/trailing silence, stitched to each episode right before it is uploaded (needs ffmpeg).
+# Paths are relative to the project folder. Episodes already published are never changed.
+# music:
+#   intro: music/intro.mp3
+#   outro: music/outro.mp3
+#   crossfade_seconds: 0   # overlap between music and voices; 0 = one after the other
+#   intro_silence_seconds: 0   # silence before the intro (or before the voices without intro)
+#   outro_silence_seconds: 0   # silence after the outro (or after the voices without outro)
+#   intro_gain_db: 0       # volume change of the intro only (negative = quieter)
+#   outro_gain_db: 0       # volume change of the outro only
+#   bitrate: 128k          # AAC bitrate of the final episode
+
 topics:
   - name: Muscle MRI
     # A paper matches if ANY keyword matches. A keyword matches when ALL its words occur (any order, anywhere in the

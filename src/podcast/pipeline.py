@@ -10,6 +10,7 @@ from .config import Config, Topic
 from .dedupe import dedupe, drop_seen_duplicates
 from .fetch_pdf import download_pdf, is_pdf_file
 from .http import make_client
+from .audio import add_music
 from .notebook import build_episode
 from .publish import publish_episode
 from .licenses import is_allowed
@@ -152,7 +153,9 @@ def run_topic(cfg: Config, topic: Topic, state: State, run_id: str, until: str =
 
 
 def publish_dir(cfg: Config, state: State, directory: Path) -> dict:
-    """Upload one built episode folder and mark it published in the state db."""
+    """Add the intro/outro music (once), upload one built episode folder and mark it published in the state db."""
+    if not state.is_published(directory):  # a published episode must keep its file, or it would be published again
+        add_music(directory, cfg.music)
     result = publish_episode(cfg.site, directory)
     state.mark_published(directory)
     return result

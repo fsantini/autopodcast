@@ -13,7 +13,7 @@ sources ──► dedupe ──► known/seen filter ──► screen (OpenRoute
 site (PHP) ◄── publish.py (chunked upload) ◄── episode.json + audio ◄── notebook.py (NotebookLM)
 ```
 
-Entry point: `podcast` CLI (`src/podcast/cli.py`): `screen`, `fetch`, `run [--topic] [--until] [--publish] [--no-state]`, `publish`. Production runs from cron through `deploy/run_topic.sh`.
+Entry point: `podcast` CLI (`src/podcast/cli.py`): `screen`, `fetch`, `run [--topic] [--until] [--publish] [--no-state]`, `publish`, `music` (try intro/outro settings on one file; side-effect free). Production runs from cron through `deploy/run_topic.sh`.
 
 ## Repository map
 
@@ -26,12 +26,13 @@ Entry point: `podcast` CLI (`src/podcast/cli.py`): `screen`, `fetch`, `run [--to
 | `src/podcast/screen.py` | OpenRouter **Decisions API** client and threshold logic |
 | `src/podcast/fetch_pdf.py` | PDF download: HTTP, then headless Chromium (Playwright) |
 | `src/podcast/notebook.py` | NotebookLM stage (async, `notebooklm-py`) |
+| `src/podcast/audio.py` | Intro/outro music stitched with ffmpeg before upload (`add_music`) |
 | `src/podcast/publish.py` | Chunked, resumable upload client |
 | `src/podcast/pipeline.py` | Orchestration: `discover`, `run_search_and_screen`, `acquire`, `run_topic`, `publish_dir` |
 | `src/podcast/state.py` | SQLite state (`data/state.db`) |
 | `site/` | PHP website: `upload.php`, `feed.php`, `index.php`, `lib.php`, `schema.sql`, `assets/style.css` |
 | `deploy/` | `run_topic.sh`, `keepalive.sh`, `crontab.example` |
-| `tests/` | Offline pytest suite (about 109 tests, about 1 s) |
+| `tests/` | Offline pytest suite (about 125 tests, a few seconds; `test_audio.py` needs ffmpeg and is skipped without it) |
 
 Runtime data lives in `data/` (git-ignored): `state.db`, `pdfs/`, `episodes/<run>/<topic>/{episode.m4a,episode.json,published.json}`, `logs/`.
 
@@ -95,6 +96,11 @@ Episodes: `built` (audio ready, not uploaded), `published`.
 * Chunks are appended only at the exact offset; duplicates are acknowledged; 409 means "continue from `received`"; 413 halves the chunk; the final request carries `total_bytes`, `sha256` and the metadata.
 * **Redirects are resolved once up front** with a GET (`resolve_upload_url`), never followed on POST (a 301 would turn a POST into a GET and drop the data). Only same-site redirects (apex ⇄ `www.`, http→https) are followed; cross-site and https→http are refused so the token cannot leak. The owner's site does redirect apex to `www.`.
 * `published.json` keeps the first `created` response; later `exists` answers do not overwrite it.
+
+### Intro/outro music (`audio.py`)
+* Stitching runs in `publish_dir`, right before the upload. Because the upload id is the audio's SHA-256, it is a **one-way step**: it runs once per folder (the NotebookLM audio is renamed `voice.<ext>`; `voice.*` plus `episode.m4a` means "already done", so a failed upload resumes with the same file), and it is skipped when `published.json` exists or the state says `published`. Re-stitching a published folder would publish it a second time as a new episode.
+* ffmpeg output is made deterministic (`-fflags +bitexact`, `-map_metadata -1`) so a re-run after a crash gives identical bytes. The output must stay MPEG-4 (`ftyp`), which `upload.php` sniffs.
+* Missing ffmpeg or music file raises `PublishError`: nothing is published without the configured music. `intro_gain_db`/`outro_gain_db` touch only their music piece (the old shared `gain_db` is rejected with a hint); `intro/outro_silence_seconds` pad the whole result (outside the music) and also apply without music. `podcast music` (`render`) writes only its output and refuses the publishable names `episode.m4a`/`episode.mp3`; keep that guard.
 
 ### The PHP site (`site/`)
 * Must stay **PHP 7.4 compatible** (shared hosting): no `match`, `str_contains`, named arguments, constructor promotion. `declare(strict_types=1)`, PDO prepared statements only, no extensions beyond PDO MySQL (no DOM/XMLWriter: the feed is built as strings with `xml_esc()` and `cdata()`).
