@@ -6,7 +6,7 @@ import sys
 import uuid
 
 from .audio import render, source_audio
-from .config import MusicConfig, load_config
+from .config import ConfigError, MusicConfig, load_config
 from pathlib import Path
 
 from .pipeline import publish_dir, run_topic
@@ -76,7 +76,9 @@ def _music_command(cfg, args) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="podcast")
-    ap.add_argument("--config", default=None)
+    ap.add_argument("-d", "--data-dir", default=None, type=Path,
+                    help="the podcast's folder: config.yaml, secrets.yaml/.env, music, state and episodes "
+                         "(relative to the current folder; default: data/ in the project)")
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("screen", help="discover + screen papers (stages 1-2), no side effects beyond state db")
@@ -98,8 +100,8 @@ def main(argv: list[str] | None = None) -> int:
                                    "Nothing is published and the input is never changed.")
     m.add_argument("input", type=Path, help="an audio file, or an episode folder (its original NotebookLM audio)")
     m.add_argument("-o", "--output", type=Path, default=None, help="output .m4a (default: <data_dir>/music_test.m4a)")
-    m.add_argument("--intro", help="intro file, or 'none'")
-    m.add_argument("--outro", help="outro file, or 'none'")
+    m.add_argument("--intro", help="intro file (relative to the current folder), or 'none'")
+    m.add_argument("--outro", help="outro file (relative to the current folder), or 'none'")
     m.add_argument("--intro-gain-db", type=float, help="volume change of the intro")
     m.add_argument("--outro-gain-db", type=float, help="volume change of the outro")
     m.add_argument("--crossfade", type=float, help="overlap between music and voices, seconds")
@@ -112,7 +114,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
-    cfg = load_config(args.config)
+    try:
+        cfg = load_config(args.data_dir)
+    except (ConfigError, ValueError) as e:  # pydantic's ValidationError is a ValueError
+        sys.exit(f"configuration error: {e}")
+    logging.getLogger("podcast").info("data dir: %s", cfg.data_dir)
     if args.cmd == "music":
         return _music_command(cfg, args)
     topics = [t for t in cfg.topics if args.topic in (None, t.name)]

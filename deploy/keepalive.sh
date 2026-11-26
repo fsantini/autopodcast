@@ -10,7 +10,8 @@ export PATH="/usr/local/bin:/usr/bin:/bin"
 export HOME="${HOME:-$(getent passwd "$(id -un)" | cut -d: -f6)}"
 export LC_ALL="${LC_ALL:-C.UTF-8}"
 
-LOGDIR="$ROOT/data/logs"
+# the login is per user (~/.notebooklm), not per podcast; logs go to PODCAST_DATA_DIR (default: data/ in the project)
+LOGDIR="$(realpath -m "${PODCAST_DATA_DIR:-$ROOT/data}")/logs"
 mkdir -p "$LOGDIR"
 LOG="$LOGDIR/keepalive.log"
 MARK="$LOGDIR/.keepalive_failing"

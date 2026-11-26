@@ -13,13 +13,13 @@ sources ──► dedupe ──► known/seen filter ──► screen (OpenRoute
 site (PHP) ◄── publish.py (chunked upload) ◄── episode.json + audio ◄── notebook.py (NotebookLM)
 ```
 
-Entry point: `podcast` CLI (`src/podcast/cli.py`): `screen`, `fetch`, `run [--topic] [--until] [--publish] [--no-state]`, `publish`, `music` (try intro/outro settings on one file; side-effect free). Production runs from cron through `deploy/run_topic.sh`.
+Entry point: `podcast [--data-dir DIR]` CLI (`src/podcast/cli.py`): `screen`, `fetch`, `run [--topic] [--until] [--publish] [--no-state]`, `publish`, `music` (try intro/outro settings on one file; side-effect free). Production runs from cron through `deploy/run_topic.sh`.
 
 ## Repository map
 
 | Path | Role |
 |---|---|
-| `src/podcast/config.py` | Pydantic config models, `.env` loading, `require_env()` |
+| `src/podcast/config.py` | Pydantic config models, data dir, secrets (`secrets.yaml` > environment > `.env`), `require_env()` |
 | `src/podcast/models.py` | `Paper`, `Screening`, `Episode`; `Episode.metadata()` is the JSON sent to the site |
 | `src/podcast/sources/` | One module per source + `base.py` (keyword semantics shared by all) |
 | `src/podcast/dedupe.py` | Exact (DOI) and conservative fuzzy (title + authors) de-duplication, also against history |
@@ -32,16 +32,16 @@ Entry point: `podcast` CLI (`src/podcast/cli.py`): `screen`, `fetch`, `run [--to
 | `src/podcast/state.py` | SQLite state (`data/state.db`) |
 | `site/` | PHP website: `upload.php`, `feed.php`, `index.php`, `lib.php`, `schema.sql`, `assets/style.css` |
 | `deploy/` | `run_topic.sh`, `keepalive.sh`, `crontab.example` |
-| `tests/` | Offline pytest suite (about 125 tests, a few seconds; `test_audio.py` needs ffmpeg and is skipped without it) |
+| `tests/` | Offline pytest suite (about 155 tests, a few seconds; `test_audio.py` needs ffmpeg and is skipped without it) |
 
-Runtime data lives in `data/` (git-ignored): `state.db`, `pdfs/`, `episodes/<run>/<topic>/{episode.m4a,episode.json,published.json}`, `logs/`.
+Each podcast has a **data dir** (`--data-dir`, default `data/` in the project, git-ignored). It holds its `config.yaml`, `secrets.yaml` and/or `.env`, `music/`, and the runtime data: `state.db`, `pdfs/`, `episodes/<run>/<topic>/{episode.m4a,voice.m4a,episode.json,published.json}`, `logs/`.
 
 ## Safety rules: read before running anything
 
-* **`config.yaml`, `.env` and the NotebookLM login are real.** `config.yaml` points `site.upload_url` at the owner's **live website**, `.env` holds a live OpenRouter key and the upload token, and `~/.notebooklm` is a real Google account. `podcast run --publish` creates a notebook, generates audio and **publishes publicly**. Never run it, or `podcast publish`, against the real config without being asked.
+* **`data/config.yaml`, `data/.env` (or `data/secrets.yaml`) and the NotebookLM login are real.** The config points `site.upload_url` at the owner's **live website**, the secrets are a live OpenRouter key and the upload token, and `~/.notebooklm` is a real Google account. `podcast run --publish` creates a notebook, generates audio and **publishes publicly**. Never run it, or `podcast publish`, against the real config without being asked.
 * Safe dry run (no side effects, costs fractions of a cent): `venv3.13/bin/podcast run --topic "<name>" --until screen --no-state`.
-* For anything that publishes, use a **scratch config** (`--config /tmp/x.yaml` with its own `data_dir`) whose `site.upload_url` points to a local PHP server, and export `SITE_UPLOAD_TOKEN` in the environment (environment variables win over `.env`, `load_dotenv` does not override them).
-* Never print, log, commit or paste secrets. Git-ignored on purpose: `.env`, `config.yaml`, `site/config.php`, `data/`, `venv3.13/`, uploaded media.
+* For anything that publishes, use a **scratch data dir** (`--data-dir /tmp/x` containing its own `config.yaml`) whose `site.upload_url` points to a local PHP server, with `SITE_UPLOAD_TOKEN` in its own `secrets.yaml` or exported in the environment. Precedence: `secrets.yaml` > environment > `.env` (`load_dotenv` does not override; `secrets.yaml` is written into `os.environ`). Never point a test at the real `data/`.
+* Never print, log, commit or paste secrets. Git-ignored on purpose: `data/` (with the real config and secrets), `.env`, `config.yaml`, `site/config.php`, `venv3.13/`, `.podcast.lock`, uploaded media.
 * Read-only requests to the live site (HEAD/GET) are fine for verification; do not POST to it.
 * **The user's crontab has other entries** (backups, other projects). The pipeline's entries live in a marked block (`# >>> auto_scientific_podcast ... <<<`). Back up with `crontab -l` before any change, install with `crontab <file>`, and never replace the whole table.
 * Do not commit unless asked. Do not push.
@@ -97,6 +97,10 @@ Episodes: `built` (audio ready, not uploaded), `published`.
 * **Redirects are resolved once up front** with a GET (`resolve_upload_url`), never followed on POST (a 301 would turn a POST into a GET and drop the data). Only same-site redirects (apex ⇄ `www.`, http→https) are followed; cross-site and https→http are refused so the token cannot leak. The owner's site does redirect apex to `www.`.
 * `published.json` keeps the first `created` response; later `exists` answers do not overwrite it.
 
+### Summary footer (`pipeline.upload_metadata`)
+* The global `summary_footer` is appended to the summary **in the metadata sent at upload** (`publish_episode(..., metadata=...)`), never written into `episode.json`: that keeps NotebookLM's text, lets config changes reach built-but-unpublished episodes, and makes a retried upload unable to append twice (`with_summary_footer` also skips text already ending with the footer).
+* The site prints the summary in one `<p>` with `h()`, so the blank line before the footer collapses to a space in HTML.
+
 ### Intro/outro music (`audio.py`)
 * Stitching runs in `publish_dir`, right before the upload. Because the upload id is the audio's SHA-256, it is a **one-way step**: it runs once per folder (the NotebookLM audio is renamed `voice.<ext>`; `voice.*` plus `episode.m4a` means "already done", so a failed upload resumes with the same file), and it is skipped when `published.json` exists or the state says `published`. Re-stitching a published folder would publish it a second time as a new episode.
 * ffmpeg output is made deterministic (`-fflags +bitexact`, `-map_metadata -1`) so a re-run after a crash gives identical bytes. The output must stay MPEG-4 (`ftyp`), which `upload.php` sniffs.
@@ -110,10 +114,15 @@ Episodes: `built` (audio ready, not uploaded), `published`.
 * **Contracts that must change together**: `Episode.metadata()` (`models.py`) ⇄ `parse_metadata()` (`upload.php`); the chunk protocol in `publish.py` ⇄ `upload.php` ⇄ `site/README.md` ⇄ `FakeSite` in `tests/test_publish.py`; `config.example.php` ⇄ the config table in `README.md`.
 * `config.php` holds secrets and is never committed; the example file has placeholders only.
 
+### Data dir and secrets (`config.py`)
+* `load_config(data_dir)` reads `<data dir>/config.yaml`; a missing file is an error (no folder is created, so a typo cannot start an empty podcast). A `data_dir:` key in the YAML is rejected. Relative music paths are made absolute against the data dir at load time; `podcast music --intro/--outro` flags are relative to the current folder.
+* `secrets.yaml` values must be YAML strings: unquoted `0123`, digits or `yes` are refused instead of being converted. Tests that call `load_config` must register touched env names with `monkeypatch` (it writes into `os.environ`).
+* `state.db` stores absolute episode paths, so a data dir cannot be moved after episodes exist.
+
 ### Scheduling (`deploy/`)
-* `run_topic.sh` assumes the virtualenv is `venv3.13/` in the project root, takes a global lock (`data/podcast.lock`, exit 75 = skipped), stops a run after 4 h, and logs to `data/logs/`. Extra arguments are forwarded to `podcast run`, so `run_topic.sh "<topic>" --until screen --no-state` tests the exact cron path.
+* `run_topic.sh` assumes the virtualenv is `venv3.13/` in the project root, reads the data dir from `PODCAST_DATA_DIR` (default `data/`, resolved before it `cd`s to the project), takes a lock shared by all podcasts (`.podcast.lock` in the project, exit 75 = skipped; one NotebookLM account), stops a run after 4 h, and logs to `<data dir>/logs/`. Extra arguments are forwarded to `podcast run`, so `run_topic.sh "<topic>" --until screen --no-state` tests the exact cron path.
 * `keepalive.sh` runs every 20 minutes; `notebooklm-py` recommends 15 to 20 minutes, and a looser cadence can let the login expire. Cron runs with a minimal environment: test with `env -i HOME=$HOME PATH=/usr/bin:/bin deploy/run_topic.sh …`.
-* Topic names in the crontab must match `name:` in `config.yaml` exactly.
+* Topic names in the crontab must match `name:` in the data dir's `config.yaml` exactly.
 
 ## How to verify a change
 
@@ -129,7 +138,7 @@ Episodes: `built` (audio ready, not uploaded), `published`.
    ```
    A 1 MB limit proves the chunked path. Exercise: wrong or missing token (401), bad metadata (422), non-audio (415), upload, repeat (200 `exists`), resume, escaping with hostile titles (`<script>`, `]]>`), feed validity (parse the XML), pagination. Remove the container and the server afterwards.
 4. **End to end** (creates a NotebookLM notebook and a real episode, takes about 5 minutes): only with the owner's agreement, and against a local test site.
-5. **Docs**: update `README.md`, `site/README.md`, `config.example.yaml`, `site/config.example.php` and `deploy/crontab.example` whenever options, protocol or behaviour change.
+5. **Docs**: update `README.md`, `site/README.md`, `config.example.yaml`, `secrets.example.yaml`, `site/config.example.php` and `deploy/crontab.example` whenever options, protocol or behaviour change.
 
 ## Conventions
 

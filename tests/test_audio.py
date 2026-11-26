@@ -6,7 +6,7 @@ import pytest
 
 from podcast import audio
 from podcast.audio import add_music, probe_duration
-from podcast.config import ROOT, MusicConfig
+from podcast.config import MusicConfig
 from podcast.pipeline import publish_dir
 from podcast.publish import PublishError
 from podcast.state import State
@@ -127,17 +127,22 @@ def test_missing_ffmpeg_is_a_clear_error(episode, music, monkeypatch):
         add_music(episode, MusicConfig(intro=music["intro"]))
 
 
-def test_relative_paths_resolve_against_the_project_root():
-    assert MusicConfig(intro="music/intro.mp3").intro_path() == ROOT / "music" / "intro.mp3"
+def test_relative_music_paths_are_taken_relative_to_the_data_dir(tmp_path):
+    from podcast.config import load_config
+    (tmp_path / "config.yaml").write_text("music: {intro: music/intro.mp3, outro: /abs/outro.mp3}\n"
+                                          "topics: [{name: T, keywords: [x]}]\n")
+    cfg = load_config(tmp_path)
+    assert cfg.music.intro_path() == tmp_path / "music" / "intro.mp3"
+    assert str(cfg.music.outro_path()) == "/abs/outro.mp3"
 
 
 def test_publish_dir_skips_music_for_episodes_published_in_the_state(episode, music, tmp_path, monkeypatch):
     from types import SimpleNamespace
-    cfg = SimpleNamespace(site=None, music=MusicConfig(intro=music["intro"]))
+    cfg = SimpleNamespace(site=None, music=MusicConfig(intro=music["intro"]), summary_footer="")
 
     state = State(tmp_path / "state.db")
     state.record_episode("r1", "T", episode.resolve(), "published")
-    monkeypatch.setattr("podcast.pipeline.publish_episode", lambda site, d: {"status": "exists"})
+    monkeypatch.setattr("podcast.pipeline.publish_episode", lambda site, d, metadata=None: {"status": "exists"})
     before = (episode / "episode.m4a").read_bytes()
     publish_dir(cfg, state, episode)
     assert (episode / "episode.m4a").read_bytes() == before
@@ -148,20 +153,22 @@ def test_publish_dir_skips_music_for_episodes_published_in_the_state(episode, mu
 
 
 def _cli_config(tmp_path, music_yaml=""):
-    cfg = tmp_path / "config.yaml"
-    cfg.write_text(f"data_dir: {tmp_path / 'data'}\n{music_yaml}topics: [{{name: T, keywords: [x]}}]\n")
-    return str(cfg)
+    """A data dir with a minimal config.yaml; returns it for --data-dir."""
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    (data / "config.yaml").write_text(f"{music_yaml}topics: [{{name: T, keywords: [x]}}]\n")
+    return str(data)
 
 
 def test_music_command_uses_config_and_overrides(episode, music, tmp_path, capsys):
     from podcast.cli import main
     cfg = _cli_config(tmp_path, f"music: {{intro: {music['intro']}, outro_silence_seconds: 2}}\n")
     before = (episode / "episode.m4a").read_bytes()
-    assert main(["--config", cfg, "music", str(episode / "episode.m4a")]) == 0
+    assert main(["--data-dir", cfg, "music", str(episode / "episode.m4a")]) == 0
     default_out = tmp_path / "data" / "music_test.m4a"
     assert probe_duration(default_out) == pytest.approx(6.0, abs=0.15)  # 1 intro + 3 voice + 2 silence
     out = tmp_path / "try.m4a"
-    assert main(["--config", cfg, "music", str(episode), "-o", str(out), "--intro", "none",
+    assert main(["--data-dir", cfg, "music", str(episode), "-o", str(out), "--intro", "none",
                  "--outro", str(music["outro"]), "--outro-silence", "0"]) == 0
     assert probe_duration(out) == pytest.approx(3.5, abs=0.15)
     assert (episode / "episode.m4a").read_bytes() == before and not list(episode.glob("voice.*"))
@@ -172,7 +179,7 @@ def test_music_command_prefers_the_original_voice_in_an_episode_folder(episode, 
     from podcast.cli import main
     add_music(episode, MusicConfig(intro=music["intro"]))  # episode.m4a now has music; voice.m4a is the original
     out = tmp_path / "try.m4a"
-    assert main(["--config", _cli_config(tmp_path), "music", str(episode), "-o", str(out),
+    assert main(["--data-dir", _cli_config(tmp_path), "music", str(episode), "-o", str(out),
                  "--outro-silence", "1"]) == 0
     assert probe_duration(out) == pytest.approx(4.0, abs=0.15)
 
@@ -182,7 +189,7 @@ def test_music_command_refuses_dangerous_outputs(episode, tmp_path, name):
     from podcast.cli import main
     target = episode / ("episode.m4a" if name == "same-as-input" else name)
     before = (episode / "episode.m4a").read_bytes()
-    assert main(["--config", _cli_config(tmp_path), "music", str(episode / "episode.m4a"), "-o", str(target)]) == 1
+    assert main(["--data-dir", _cli_config(tmp_path), "music", str(episode / "episode.m4a"), "-o", str(target)]) == 1
     assert (episode / "episode.m4a").read_bytes() == before
 
 
@@ -208,7 +215,7 @@ def test_music_command_short_option(episode, tmp_path, monkeypatch):
     from podcast import cli
     monkeypatch.setattr(cli, "SHORT_EXCERPT", 1.0)
     out = tmp_path / "s.m4a"
-    assert cli.main(["--config", _cli_config(tmp_path), "music", str(episode), "-o", str(out), "--short"]) == 0
+    assert cli.main(["--data-dir", _cli_config(tmp_path), "music", str(episode), "-o", str(out), "--short"]) == 0
     assert probe_duration(out) == pytest.approx(2.0, abs=0.15)
 
 
@@ -231,7 +238,7 @@ def test_music_command_gain_options(tmp_path, music, capsys):
     from podcast.cli import main
     voice = tone(tmp_path / "voice.m4a", 1.0, codec="aac")
     out = tmp_path / "g.m4a"
-    assert main(["--config", _cli_config(tmp_path), "music", str(voice), "-o", str(out), "--intro", str(music["intro"]),
+    assert main(["--data-dir", _cli_config(tmp_path), "music", str(voice), "-o", str(out), "--intro", str(music["intro"]),
                  "--outro", str(music["outro"]), "--intro-gain-db", "0", "--outro-gain-db", "-20"]) == 0
     assert _max_volume(out, 2.1, 2.4) == pytest.approx(_max_volume(out, 1.1, 1.9) - 20, abs=1.5)
     assert "gain=0/-20dB" in capsys.readouterr().out

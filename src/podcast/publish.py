@@ -99,10 +99,12 @@ def _error_text(r: httpx.Response) -> str:
         return f"HTTP {r.status_code}: {r.text[:200]}"
 
 
-def publish_episode(site: SiteConfig, directory: Path, client: httpx.Client | None = None) -> dict:
-    """Upload ``directory/episode.json`` + audio. Returns the server's JSON (status created|exists, URLs)."""
+def publish_episode(site: SiteConfig, directory: Path, client: httpx.Client | None = None,
+                    metadata: str | None = None) -> dict:
+    """Upload ``directory/episode.json`` (or ``metadata`` instead of it) + audio.
+    Returns the server's JSON (status created|exists, URLs)."""
     url = site.resolved_url()
-    metadata = (directory / "episode.json").read_text(encoding="utf-8")
+    metadata = metadata if metadata is not None else (directory / "episode.json").read_text(encoding="utf-8")
     audio = find_audio(directory)
     total = audio.stat().st_size
     sha = sha256_file(audio)

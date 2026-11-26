@@ -152,10 +152,26 @@ def run_topic(cfg: Config, topic: Topic, state: State, run_id: str, until: str =
     return screened, chosen, episode
 
 
+def with_summary_footer(meta: dict, footer: str) -> dict:
+    """Append the fixed text (e.g. music credits) to the AI summary, once."""
+    footer = footer.strip()
+    summary = (meta.get("summary") or "").strip()
+    if not footer or summary.endswith(footer):
+        return meta
+    return meta | {"summary": f"{summary}\n\n{footer}" if summary else footer}
+
+
+def upload_metadata(cfg: Config, directory: Path) -> str:
+    """episode.json as sent to the site. Added here, not at build time, so episode.json stays NotebookLM's text, the
+    current config applies to episodes built earlier, and a retried upload cannot append the text twice."""
+    meta = json.loads((directory / "episode.json").read_text(encoding="utf-8"))
+    return json.dumps(with_summary_footer(meta, cfg.summary_footer), ensure_ascii=False)
+
+
 def publish_dir(cfg: Config, state: State, directory: Path) -> dict:
     """Add the intro/outro music (once), upload one built episode folder and mark it published in the state db."""
     if not state.is_published(directory):  # a published episode must keep its file, or it would be published again
         add_music(directory, cfg.music)
-    result = publish_episode(cfg.site, directory)
+    result = publish_episode(cfg.site, directory, metadata=upload_metadata(cfg, directory))
     state.mark_published(directory)
     return result

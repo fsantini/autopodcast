@@ -27,7 +27,7 @@ If a week yields fewer than `min_sources` usable papers, no episode is made and 
 
 1. [Requirements](#requirements)
 2. [Installation](#installation)
-3. [Configuration: `.env`](#configuration-env)
+3. [The data dir and secrets](#the-data-dir-and-secrets)
 4. [Configuration: `config.yaml`](#configuration-configyaml)
 5. [Running the pipeline](#running-the-pipeline)
 6. [Scheduling with cron](#scheduling-with-cron)
@@ -62,29 +62,50 @@ python3.13 -m venv venv3.13
 venv3.13/bin/pip install -e ".[dev]"        # the pipeline, its dependencies and pytest
 venv3.13/bin/playwright install chromium     # headless browser, used for PDFs that block plain downloads
 
-cp config.example.yaml config.yaml           # then edit, see below
-touch .env && chmod 600 .env                 # then edit, see below
+mkdir -p data
+cp config.example.yaml data/config.yaml      # then edit, see below
+cp secrets.example.yaml data/secrets.yaml && chmod 600 data/secrets.yaml   # then edit, see below (or data/.env)
 
 venv3.13/bin/notebooklm login                # opens a browser: sign in to the Google account used for NotebookLM
 venv3.13/bin/notebooklm auth check           # confirms the stored login works
 ```
 
-`notebooklm login` stores the session under `~/.notebooklm/profiles/<profile>/`. It is not in `.env` and not in this repository. Treat that folder like a password: whoever has it can use the Google account.
+`notebooklm login` stores the session under `~/.notebooklm/profiles/<profile>/`. It is not in the data dir and not in this repository. Treat that folder like a password: whoever has it can use the Google account.
 
 Run the tests to make sure the install is healthy: `venv3.13/bin/pytest -q`.
 
 ---
 
-## Configuration: `.env`
+## The data dir and secrets
 
-Secrets live in `.env` in the project root. It is loaded automatically (also under cron) and is git-ignored.
+Everything that belongs to one podcast lives in its **data dir**: `config.yaml`, the secrets, the music, the state database, PDFs, episodes and logs. Without `--data-dir` the pipeline uses `data/` in the project (git-ignored). One installation can serve several podcasts, each with its own data dir:
 
-```ini
-OPENROUTER_API_KEY=sk-or-...                    # required
-SITE_UPLOAD_TOKEN=<64 random hex characters>    # required to publish; must equal 'upload_token' in the server's config.php
-SITE_UPLOAD_URL=https://example.org/podcast/upload.php   # optional if site.upload_url is set in config.yaml
-CONTACT_EMAIL=you@example.org                   # optional; sent to OpenAlex/Europe PMC as a polite-pool contact
+```bash
+venv3.13/bin/podcast --data-dir ~/podcasts/other run --topic "X" --until screen --no-state
 ```
+
+A relative `--data-dir` is relative to the current folder; relative paths *inside* `config.yaml` (such as the music files) are relative to the data dir. Do not move or rename a data dir after episodes were built: `state.db` records episode folders by absolute path. When cleaning up disk space, delete only `pdfs/` and `episodes/` folders: the configuration lives in the same folder now.
+
+```
+data/
+  config.yaml      settings and topics (copy of config.example.yaml)
+  secrets.yaml     secrets (or .env, or the environment)
+  music/           intro/outro files, if used
+  state.db  pdfs/  episodes/  logs/      created by the pipeline
+```
+
+**Secrets** can be given in three places. `secrets.yaml` wins over the environment, which wins over `.env`:
+
+```yaml
+# data/secrets.yaml (copy of secrets.example.yaml; chmod 600; names are case-insensitive; quote every value)
+OPENROUTER_API_KEY: "sk-or-..."                   # required
+SITE_UPLOAD_TOKEN: "<64 random hex characters>"   # required to publish; must equal 'upload_token' in the server's config.php
+# SITE_UPLOAD_URL: "https://example.org/podcast/upload.php"   # optional if site.upload_url is set in config.yaml
+# OPENALEX_API_KEY: "..."
+# CONTACT_EMAIL: "you@example.org"
+```
+
+Values must be quoted text: YAML would otherwise turn `0123` into 83 or `yes` into true, so unquoted numbers and booleans are refused. A `.env` file in the data dir (`OPENROUTER_API_KEY=sk-or-...`, one per line) works too. The pipeline warns if `secrets.yaml` can be read by other users.
 
 | Variable | Required | Purpose |
 |---|---|---|
@@ -94,7 +115,7 @@ CONTACT_EMAIL=you@example.org                   # optional; sent to OpenAlex/Eur
 | `OPENALEX_API_KEY` | recommended | Free key from openalex.org/settings/api; OpenAlex requires it for paging past the first page and gives a larger daily budget |
 | `CONTACT_EMAIL` | no | Identifies you to the public paper APIs (they give faster access to polite clients) |
 
-Generate the token once and use the **same value** in `.env` and in the server's `config.php`:
+Generate the token once and use the **same value** in your secrets and in the server's `config.php`:
 
 ```bash
 python3 -c "import secrets; print(secrets.token_hex(32))"
@@ -104,7 +125,7 @@ python3 -c "import secrets; print(secrets.token_hex(32))"
 
 ## Configuration: `config.yaml`
 
-Copy `config.example.yaml` to `config.yaml` (git-ignored) and edit it. Every key has a default except `topics`.
+Copy `config.example.yaml` to `config.yaml` in the data dir and edit it. Every key has a default except `topics`.
 
 ### Global options
 
@@ -116,8 +137,8 @@ Copy `config.example.yaml` to `config.yaml` (git-ignored) and edit it. Every key
 | `licenses` | *(unset)* | Optional allow-list such as `[cc0, cc-by, cc-by-sa]`. Unset = any open-access paper with a downloadable PDF. See the note below |
 | `fuzzy_dedupe` | `true` | Also merge near-identical titles (preprint vs published) and skip works seen in earlier runs |
 | `carryover_days` | `28` | Screened papers wait this long for an episode when too few were found; `0` drops them |
-| `contact_email` | *(unset)* | Alternative to `CONTACT_EMAIL` in `.env` |
-| `data_dir` | `./data` | Where PDFs, episodes, logs and the state database go |
+| `contact_email` | *(unset)* | Alternative to the `CONTACT_EMAIL` secret |
+| `summary_footer` | *(empty)* | Fixed text, such as music credits, added after a blank line to every episode's AI summary when it is uploaded. It goes into what is sent to the site, not into `episode.json`, so a change applies to episodes built but not yet published; episodes already on the site keep their summary |
 
 > **About licenses.** The audio is published on your site. Papers under `cc-by-nc`, `cc-by-nd` or arXiv's own license allow reading, but you should check the terms before publishing derivatives, especially if the feed is monetized. Set `licenses: [cc0, cc-by, cc-by-sa]` to be strict.
 
@@ -140,6 +161,7 @@ topics:
         Weekly research digest for MR physicists. Name each paper's first author and year,
         distinguish peer-reviewed work from preprints, and be critical about limitations.
 ```
+
 
 **How keywords match.** A paper matches if *any* keyword matches. A keyword matches when *all of its words* occur, in any order, anywhere in the text: `Deep learning MRI` needs "deep", "learning" and "MRI". Put double quotes around words that must stay together as an exact phrase: `"deep learning" MRI`. (Exact phrases such as `"Deep learning MRI"` almost never occur verbatim, which is why this is not the default.) Matching is broad on purpose, because the screening step judges relevance from the abstract.
 
@@ -192,7 +214,7 @@ notebooklm:
 
 ```yaml
 site:
-  upload_url: https://example.org/podcast/upload.php   # or SITE_UPLOAD_URL in .env
+  upload_url: https://example.org/podcast/upload.php   # or the SITE_UPLOAD_URL secret
   chunk_mb: 8        # largest single upload request; the server can lower it
   retries: 4
 ```
@@ -203,7 +225,7 @@ Uploads are chunked, resumable and verified with a SHA-256 checksum, so the size
 
 ```yaml
 music:
-  intro: music/intro.mp3     # relative to the project folder; leave out for no intro
+  intro: music/intro.mp3     # relative to the data dir; leave out for no intro
   outro: music/outro.mp3     # leave out for no outro
   crossfade_seconds: 0       # overlap between music and voices; 0 = one after the other
   intro_silence_seconds: 0   # silence at the very start
@@ -241,12 +263,12 @@ venv3.13/bin/podcast publish data/episodes/<run>/<topic> # upload one specific e
 # try intro/outro settings by ear (settings from config.yaml, overridden by the options; publishes nothing)
 venv3.13/bin/podcast music data/episodes/<run>/<topic> -o data/try1.m4a --intro-gain-db -10 --outro-silence 3
 venv3.13/bin/podcast music data/episodes/<run>/<topic> -o data/try2.m4a --short   # intro, 30 s + 30 s of voices, outro
-venv3.13/bin/podcast music some_audio.m4a --intro none --outro music/outro.mp3 --crossfade 2
+venv3.13/bin/podcast music some_audio.m4a --intro none --outro data/music/outro.mp3 --crossfade 2
 ```
 
-`--topic` must match a topic `name` exactly. The exit code is 1 if any topic or upload failed. Add `-v` (before the subcommand) for debug output and `--config other.yaml` to use another configuration.
+`--topic` must match a topic `name` exactly. The exit code is 1 if any topic or upload failed. Add `-v` (before the subcommand) for debug output and `--data-dir <folder>` (also before the subcommand) for another podcast. `--intro`/`--outro` of `podcast music` are relative to the current folder.
 
-Everything it produces stays under `data/`:
+Everything it produces stays in the data dir (here the default `data/`):
 
 | Path | Content |
 |---|---|
@@ -263,8 +285,8 @@ The folder `deploy/` has what cron needs:
 
 | File | What it does |
 |---|---|
-| `deploy/run_topic.sh "<topic>"` | Runs one topic and publishes it. One run at a time (lock), stops a hung run after 4 h, logs to `data/logs/podcast-YYYY-MM.log`, appends failures to `data/logs/failures.log` and prints them on stderr |
-| `deploy/keepalive.sh` | Refreshes the NotebookLM login every 20 minutes (the interval notebooklm-py recommends). Silent while healthy; reports the first failure once |
+| `deploy/run_topic.sh "<topic>"` | Runs one topic and publishes it. One run at a time (lock), stops a hung run after 4 h, logs to `<data dir>/logs/podcast-YYYY-MM.log`, appends failures to `<data dir>/logs/failures.log` and prints them on stderr. The data dir is `PODCAST_DATA_DIR`, default `data/`. The lock (`.podcast.lock` in the project) is shared by all podcasts, because they use the same NotebookLM account |
+| `deploy/keepalive.sh` | Logs to `PODCAST_DATA_DIR` (default `data/`). Refreshes the NotebookLM login every 20 minutes (the interval notebooklm-py recommends). Silent while healthy; reports the first failure once |
 | `deploy/crontab.example` | The crontab lines |
 
 Install by adding the lines of `deploy/crontab.example` to `crontab -e`, with your path and topic names:
@@ -313,7 +335,7 @@ Create an empty MySQL/MariaDB database and a user for it. The tables are created
 cp site/config.example.php site/config.php
 ```
 
-Fill in the database login, the upload token (the same value as `SITE_UPLOAD_TOKEN` in `.env`), the public URL and your podcast details. Every key is described [below](#adapting-configphp). `config.php` is git-ignored and blocked from the web by `.htaccess`.
+Fill in the database login, the upload token (the same value as `SITE_UPLOAD_TOKEN` secret), the public URL and your podcast details. Every key is described [below](#adapting-configphp). `config.php` is git-ignored and blocked from the web by `.htaccess`.
 
 ### 3. Add your cover image
 
@@ -342,7 +364,7 @@ If `config.php` or `lib.php` answer **200**, the `.htaccess` is not being applie
 
 ### 6. Connect the pipeline and publish a first episode
 
-Put `site.upload_url` in `config.yaml` (or `SITE_UPLOAD_URL` in `.env`) and the token in `.env`, then:
+Put `site.upload_url` in `config.yaml` (or the `SITE_UPLOAD_URL` secret) and the token in `secrets.yaml`, then:
 
 ```bash
 venv3.13/bin/podcast run --topic "MSK MRI" --publish
@@ -368,7 +390,7 @@ The upload is chunked, so PHP's `upload_max_filesize` and `post_max_size` only l
 |---|---|
 | `db.host`, `db.port`, `db.name`, `db.user`, `db.pass` | MySQL/MariaDB connection |
 | `table_prefix` | Prefix for the table names (`podcast_` gives `podcast_episodes` and `podcast_episode_papers`), so the tables can share a database. Letters, digits, `_`, at most 32; empty is allowed |
-| `upload_token` | Shared secret, at least 32 characters, identical to `SITE_UPLOAD_TOKEN` in the pipeline's `.env`. Anyone with it can publish episodes: keep it secret and rotate it if it leaks |
+| `upload_token` | Shared secret, at least 32 characters, identical to the pipeline's `SITE_UPLOAD_TOKEN` secret. Anyone with it can publish episodes: keep it secret and rotate it if it leaks |
 | `base_url` | Public address of this folder **without trailing slash**, for example `https://example.org/podcast`. It builds the links in the RSS feed, so set it explicitly |
 | `max_audio_mb` | Largest accepted episode (default 200) |
 | `chunk_ttl_hours` | Unfinished chunked uploads are deleted after this long (default 24) |
@@ -412,7 +434,7 @@ Menu names on Spotify's site change from time to time; follow its on-screen word
 
 | Symptom | Likely cause and fix |
 |---|---|
-| `podcast publish` says the server rejected the token (401) | `SITE_UPLOAD_TOKEN` in `.env` differs from `upload_token` in the server's `config.php` |
+| `podcast publish` says the server rejected the token (401) | The `SITE_UPLOAD_TOKEN` secret differs from `upload_token` in the server's `config.php` |
 | Upload fails with a redirect message | `upload_url` points to a different site than the one that answers. Use the final address (for example with `www.`) |
 | 0 usable papers although the topic is busy | The thresholds are too high for the model's current scores. Run the dry run above and lower `min_relevance`/`min_quality` |
 | A source returns few or no papers | Check the keywords (all words must occur) and `window_days`. Europe PMC has almost no indexed abstracts for brand-new papers, which is why it is searched in full text |
@@ -432,7 +454,8 @@ src/podcast/        the pipeline: sources/ (Europe PMC, OpenAlex, arXiv, bioRxiv
 site/               the PHP website: upload.php, feed.php, index.php, lib.php, schema.sql, assets/, media/, incoming/
 deploy/             cron scripts: run_topic.sh, keepalive.sh, crontab.example
 tests/              pytest suite (no network needed): venv3.13/bin/pytest -q
-config.example.yaml configuration template (copy to config.yaml)
+config.example.yaml configuration template (copy to data/config.yaml)
+secrets.example.yaml secrets template (copy to data/secrets.yaml, chmod 600)
 ```
 
 Licensed under the **Apache License 2.0**, see [`LICENSE`](LICENSE).

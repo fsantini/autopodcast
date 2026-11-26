@@ -97,10 +97,10 @@ class FakeSite:
             return httpx.Response(404, json={"error": "unknown upload"})
         data = bytes(self.parts[uid])
         assert len(data) == int(f["total_bytes"]) and hashlib.sha256(data).hexdigest() == f["sha256"]
-        json.loads(f["metadata"])
+        meta = json.loads(f["metadata"])
         guid = "sha256:" + f["sha256"]
         state = "exists" if guid in self.episodes else "created"
-        self.episodes[guid] = {"audio": data}
+        self.episodes.setdefault(guid, {"audio": data, "metadata": meta})
         del self.parts[uid]
         return httpx.Response(200 if state == "exists" else 201, json={"status": state, "id": 1, "page_url": "https://site.test/?e=x"})
 
@@ -293,3 +293,51 @@ def test_redirect_loop_gives_up(episode_dir):
              "www.site.test": (301, "https://site.test/u.php", ("https", "www.site.test"))}
     with pytest.raises(PublishError, match="too many redirects"):
         run_via(redirect_layer(FakeSite(), rules, []), episode_dir, "https://site.test/u.php")
+
+
+# ---- summary footer (global summary_footer), added to the uploaded metadata only
+
+def _publish_with_footer(site, directory, tmp_path, monkeypatch, footer):
+    from podcast import pipeline
+    from podcast.config import Config, Topic
+    cfg = Config(data_dir=tmp_path / "data", site=SiteConfig(upload_url=URL, chunk_mb=CHUNK / 1048576),
+                 summary_footer=footer, topics=[Topic(name="T", keywords=["x"])])
+    client = httpx.Client(transport=httpx.MockTransport(site), headers={"Authorization": f"Bearer {site.token}"})
+    monkeypatch.setattr(pipeline, "publish_episode",
+                        lambda s, d, metadata=None: publish_episode(s, d, client, metadata=metadata))
+    return pipeline.publish_dir(cfg, State(tmp_path / "state.db"), directory)
+
+
+def test_summary_footer_is_appended_to_the_uploaded_summary_only(episode_dir, tmp_path, monkeypatch):
+    (episode_dir / "episode.json").write_text(json.dumps({"title": "T", "topic": "T", "summary": "AI text.",
+                                                          "papers": []}))
+    site = FakeSite()
+    _publish_with_footer(site, episode_dir, tmp_path, monkeypatch, "Music: Voxel Revolution (CC BY 4.0)\n")
+    (sent,) = site.episodes.values()
+    assert sent["metadata"]["summary"] == "AI text.\n\nMusic: Voxel Revolution (CC BY 4.0)"
+    assert json.loads((episode_dir / "episode.json").read_text())["summary"] == "AI text."  # file unchanged
+
+
+def test_summary_footer_alone_when_there_is_no_summary(episode_dir, tmp_path, monkeypatch):
+    (episode_dir / "episode.json").write_text(json.dumps({"title": "T", "topic": "T", "summary": "", "papers": []}))
+    site = FakeSite()
+    _publish_with_footer(site, episode_dir, tmp_path, monkeypatch, "Credits")
+    assert next(iter(site.episodes.values()))["metadata"]["summary"] == "Credits"
+
+
+def test_footer_applies_to_every_topic_and_none_leaves_the_summary_alone(episode_dir, tmp_path, monkeypatch):
+    (episode_dir / "episode.json").write_text(json.dumps({"title": "T", "topic": "Not in config", "summary": "AI.",
+                                                          "papers": []}))
+    site = FakeSite()
+    _publish_with_footer(site, episode_dir, tmp_path, monkeypatch, "Credits")
+    assert next(iter(site.episodes.values()))["metadata"]["summary"] == "AI.\n\nCredits"
+    site2 = FakeSite()
+    _publish_with_footer(site2, episode_dir, tmp_path, monkeypatch, "")
+    assert next(iter(site2.episodes.values()))["metadata"]["summary"] == "AI."
+
+
+def test_footer_is_not_appended_twice():
+    from podcast.pipeline import with_summary_footer
+    once = with_summary_footer({"summary": "AI."}, "Credits")
+    assert with_summary_footer(once, "Credits") == once
+    assert with_summary_footer({"summary": "AI."}, "  ") == {"summary": "AI."}

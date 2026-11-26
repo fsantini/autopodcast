@@ -1,6 +1,8 @@
 # Crontab block for the podcast pipeline. Times are the machine's local time (cron uses the system time zone).
 # Install by adding these lines to `crontab -e`; adjust the path if the project lives elsewhere.
-# The topic names must match `name:` in config.yaml exactly.
+# The topic names must match `name:` in <data dir>/config.yaml exactly (default data dir: data/ in the project).
+# For another podcast with its own data dir, prefix the line, e.g.:
+#   0 2 * * 5  PODCAST_DATA_DIR=/home/me/podcasts/other /path/to/auto_scientific_podcast/deploy/run_topic.sh "Topic"
 #
 # MAILTO=you@example.org      # optional: cron mails any output, i.e. the one-line failure messages (needs a working local mail setup)
 

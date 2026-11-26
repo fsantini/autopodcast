@@ -2,6 +2,7 @@ venv3.13/
 .env
 config.yaml
 data/
+.podcast.lock
 *.egg-info/
 __pycache__/
 .pytest_cache/
