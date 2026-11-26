@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import uuid
 
@@ -118,7 +119,8 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(args.data_dir)
     except (ConfigError, ValueError) as e:  # pydantic's ValidationError is a ValueError
         sys.exit(f"configuration error: {e}")
-    logging.getLogger("podcast").info("data dir: %s", cfg.data_dir)
+    logging.getLogger("podcast").info("data dir: %s; NotebookLM login: %s", cfg.data_dir,
+                                      os.environ.get("NOTEBOOKLM_HOME") or "~/.notebooklm")
     if args.cmd == "music":
         return _music_command(cfg, args)
     topics = [t for t in cfg.topics if args.topic in (None, t.name)]

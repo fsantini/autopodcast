@@ -1,11 +1,15 @@
 # Crontab block for the podcast pipeline. Times are the machine's local time (cron uses the system time zone).
-# Install by adding these lines to `crontab -e`; adjust the path if the project lives elsewhere.
+# Install by adding these lines to `crontab -e`; adjust the path if the project lives elsewhere. Keep the
+# >>> / <<< markers: they show which lines belong to the pipeline (the crontab may hold other jobs).
 # The topic names must match `name:` in <data dir>/config.yaml exactly (default data dir: data/ in the project).
-# For another podcast with its own data dir, prefix the line, e.g.:
-#   0 2 * * 5  PODCAST_DATA_DIR=/home/me/podcasts/other /path/to/auto_scientific_podcast/deploy/run_topic.sh "Topic"
+# For another podcast with its own data dir, prefix both kinds of line the same way. If the data dir has a
+# notebooklm/ folder, that is its NotebookLM login (else ~/.notebooklm); give it its own keepalive line:
+#   0 2 * * 5     PODCAST_DATA_DIR=/home/me/podcasts/other /path/to/auto_scientific_podcast/deploy/run_topic.sh "Topic"
+#   */20 * * * *  PODCAST_DATA_DIR=/home/me/podcasts/other /path/to/auto_scientific_podcast/deploy/keepalive.sh
 #
 # MAILTO=you@example.org      # optional: cron mails any output, i.e. the one-line failure messages (needs a working local mail setup)
 
+# >>> auto_scientific_podcast (managed block: edit only between these markers) >>>
 # Episodes, 01:00: Monday / Wednesday / Thursday
 0 1 * * 1  /home/francesco/workspace/auto_scientific_podcast/deploy/run_topic.sh "MSK MRI"
 0 1 * * 3  /home/francesco/workspace/auto_scientific_podcast/deploy/run_topic.sh "Segmentation MRI"
@@ -13,3 +17,4 @@
 
 # NotebookLM login keepalive, every 20 minutes
 */20 * * * *  /home/francesco/workspace/auto_scientific_podcast/deploy/keepalive.sh
+# <<< auto_scientific_podcast <<<

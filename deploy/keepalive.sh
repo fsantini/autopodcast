@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 # Keep the NotebookLM login alive between the weekly runs (cron, every 20 minutes - the interval notebooklm-py recommends).
-# Silent while everything works. On the first failure it writes to data/logs/keepalive.log and to stderr (cron mails that);
-# further failures are only logged, so an expired login does not send a mail every 20 minutes. Recovery is logged once.
-# If it keeps failing, log in again:  venv3.13/bin/notebooklm login
+#   keepalive.sh                                   default data dir (data/ in the project)
+#   PODCAST_DATA_DIR=/my/data/dir keepalive.sh     another podcast; one line per data dir that has its own login
+# The login folder is <data dir>/notebooklm/ if it exists, else ~/.notebooklm (see common.sh).
+# Silent while everything works. On the first failure it writes to <data dir>/logs/keepalive.log and to stderr (cron
+# mails that); further failures are only logged, so an expired login does not send a mail every 20 minutes.
+# Recovery is logged once. If it keeps failing, log in again (the message says how).
 set -u
+. "$(dirname "$(readlink -f "$0")")/common.sh"
 
-ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
-export PATH="/usr/local/bin:/usr/bin:/bin"
-export HOME="${HOME:-$(getent passwd "$(id -un)" | cut -d: -f6)}"
-export LC_ALL="${LC_ALL:-C.UTF-8}"
-
-# the login is per user (~/.notebooklm), not per podcast; logs go to PODCAST_DATA_DIR (default: data/ in the project)
-LOGDIR="$(realpath -m "${PODCAST_DATA_DIR:-$ROOT/data}")/logs"
+LOGDIR="$DATA/logs"
 mkdir -p "$LOGDIR"
 LOG="$LOGDIR/keepalive.log"
 MARK="$LOGDIR/.keepalive_failing"
@@ -27,11 +25,11 @@ if [ "$code" -eq 0 ]; then
   exit 0
 fi
 
-msg="$(date '+%F %T') NotebookLM keepalive failed (exit $code): $out"
+msg="$(date '+%F %T') NotebookLM keepalive failed for $NOTEBOOKLM_LOGIN (exit $code): $out"
 echo "$msg" >>"$LOG"
 if [ ! -e "$MARK" ]; then
   touch "$MARK"
   echo "$msg" >&2
-  echo "If this persists, run: $ROOT/venv3.13/bin/notebooklm login" >&2
+  echo "If this persists, run: NOTEBOOKLM_HOME=$NOTEBOOKLM_LOGIN $ROOT/venv3.13/bin/notebooklm login" >&2
 fi
 exit "$code"

@@ -70,7 +70,7 @@ venv3.13/bin/notebooklm login                # opens a browser: sign in to the G
 venv3.13/bin/notebooklm auth check           # confirms the stored login works
 ```
 
-`notebooklm login` stores the session under `~/.notebooklm/profiles/<profile>/`. It is not in the data dir and not in this repository. Treat that folder like a password: whoever has it can use the Google account.
+`notebooklm login` stores the session under `~/.notebooklm/profiles/<profile>/`. To keep a podcast's login in its data dir instead (for example a different Google account per podcast), log in with `NOTEBOOKLM_HOME=<data dir>/notebooklm venv3.13/bin/notebooklm login` (an absolute path). Whenever `<data dir>/notebooklm/` exists, the pipeline and both cron scripts use it; otherwise `~/.notebooklm`. An explicitly set `NOTEBOOKLM_HOME` wins. Treat the login folder like a password: whoever has it can use the Google account. Anything that copies the data dir (backups, starting a new podcast from a copy) copies the login too.
 
 Run the tests to make sure the install is healthy: `venv3.13/bin/pytest -q`.
 
@@ -286,7 +286,7 @@ The folder `deploy/` has what cron needs:
 | File | What it does |
 |---|---|
 | `deploy/run_topic.sh "<topic>"` | Runs one topic and publishes it. One run at a time (lock), stops a hung run after 4 h, logs to `<data dir>/logs/podcast-YYYY-MM.log`, appends failures to `<data dir>/logs/failures.log` and prints them on stderr. The data dir is `PODCAST_DATA_DIR`, default `data/`. The lock (`.podcast.lock` in the project) is shared by all podcasts, because they use the same NotebookLM account |
-| `deploy/keepalive.sh` | Logs to `PODCAST_DATA_DIR` (default `data/`). Refreshes the NotebookLM login every 20 minutes (the interval notebooklm-py recommends). Silent while healthy; reports the first failure once |
+| `deploy/keepalive.sh` | Same convention: `PODCAST_DATA_DIR` (default `data/`) selects the data dir, whose `notebooklm/` folder (if present) is the login to refresh; logs to `<data dir>/logs/keepalive.log`. Add one line per data dir with its own login. Refreshes the NotebookLM login every 20 minutes (the interval notebooklm-py recommends). Silent while healthy; reports the first failure once |
 | `deploy/crontab.example` | The crontab lines |
 
 Install by adding the lines of `deploy/crontab.example` to `crontab -e`, with your path and topic names:
@@ -298,6 +298,9 @@ Install by adding the lines of `deploy/crontab.example` to `crontab -e`, with yo
 0 1 * * 4  /path/to/auto_scientific_podcast/deploy/run_topic.sh "AI Recon MRI"
 # NotebookLM login keepalive
 */20 * * * *  /path/to/auto_scientific_podcast/deploy/keepalive.sh
+# another podcast with its own data dir (and its own login in <data dir>/notebooklm/):
+# 0 2 * * 5     PODCAST_DATA_DIR=/my/data/dir /path/to/auto_scientific_podcast/deploy/run_topic.sh "Topic"
+# */20 * * * *  PODCAST_DATA_DIR=/my/data/dir /path/to/auto_scientific_podcast/deploy/keepalive.sh
 ```
 
 Things to know:
@@ -438,7 +441,7 @@ Menu names on Spotify's site change from time to time; follow its on-screen word
 | Upload fails with a redirect message | `upload_url` points to a different site than the one that answers. Use the final address (for example with `www.`) |
 | 0 usable papers although the topic is busy | The thresholds are too high for the model's current scores. Run the dry run above and lower `min_relevance`/`min_quality` |
 | A source returns few or no papers | Check the keywords (all words must occur) and `window_days`. Europe PMC has almost no indexed abstracts for brand-new papers, which is why it is searched in full text |
-| NotebookLM errors about login or authentication | Run `venv3.13/bin/notebooklm login`; look at `data/logs/keepalive.log` |
+| NotebookLM errors about login or authentication | Run `venv3.13/bin/notebooklm login` (with `NOTEBOOKLM_HOME=<data dir>/notebooklm` if that podcast has its own login; the keepalive failure message prints the exact command); look at `<data dir>/logs/keepalive.log` |
 | "No such topic" | `--topic` and the cron entries must match `name:` in `config.yaml` exactly |
 | Spotify rejects the feed | Cover smaller than 1400 px, a logo in the cover, missing owner email, or no episode yet |
 | Page shows nothing after an upload | Check the PHP error log; the database user needs privileges for the tables and `table_prefix` must be valid |
@@ -452,7 +455,7 @@ Menu names on Spotify's site change from time to time; follow its on-screen word
 src/podcast/        the pipeline: sources/ (Europe PMC, OpenAlex, arXiv, bioRxiv), dedupe.py, screen.py,
                     fetch_pdf.py, notebook.py, audio.py, publish.py, pipeline.py, state.py, cli.py
 site/               the PHP website: upload.php, feed.php, index.php, lib.php, schema.sql, assets/, media/, incoming/
-deploy/             cron scripts: run_topic.sh, keepalive.sh, crontab.example
+deploy/             cron scripts: run_topic.sh, keepalive.sh, common.sh (shared setup), crontab.example
 tests/              pytest suite (no network needed): venv3.13/bin/pytest -q
 config.example.yaml configuration template (copy to data/config.yaml)
 secrets.example.yaml secrets template (copy to data/secrets.yaml, chmod 600)

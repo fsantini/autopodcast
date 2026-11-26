@@ -31,7 +31,7 @@ Entry point: `podcast [--data-dir DIR]` CLI (`src/podcast/cli.py`): `screen`, `f
 | `src/podcast/pipeline.py` | Orchestration: `discover`, `run_search_and_screen`, `acquire`, `run_topic`, `publish_dir` |
 | `src/podcast/state.py` | SQLite state (`data/state.db`) |
 | `site/` | PHP website: `upload.php`, `feed.php`, `index.php`, `lib.php`, `schema.sql`, `assets/style.css` |
-| `deploy/` | `run_topic.sh`, `keepalive.sh`, `crontab.example` |
+| `deploy/` | `run_topic.sh`, `keepalive.sh`, `common.sh` (sourced by both: data dir, cron env, login folder), `crontab.example` |
 | `tests/` | Offline pytest suite (about 155 tests, a few seconds; `test_audio.py` needs ffmpeg and is skipped without it) |
 
 Each podcast has a **data dir** (`--data-dir`, default `data/` in the project, git-ignored). It holds its `config.yaml`, `secrets.yaml` and/or `.env`, `music/`, and the runtime data: `state.db`, `pdfs/`, `episodes/<run>/<topic>/{episode.m4a,voice.m4a,episode.json,published.json}`, `logs/`.
@@ -118,9 +118,11 @@ Episodes: `built` (audio ready, not uploaded), `published`.
 * `load_config(data_dir)` reads `<data dir>/config.yaml`; a missing file is an error (no folder is created, so a typo cannot start an empty podcast). A `data_dir:` key in the YAML is rejected. Relative music paths are made absolute against the data dir at load time; `podcast music --intro/--outro` flags are relative to the current folder.
 * `secrets.yaml` values must be YAML strings: unquoted `0123`, digits or `yes` are refused instead of being converted. Tests that call `load_config` must register touched env names with `monkeypatch` (it writes into `os.environ`).
 * `state.db` stores absolute episode paths, so a data dir cannot be moved after episodes exist.
+* An optional `<data dir>/notebooklm/` is the NotebookLM login folder (`NOTEBOOKLM_HOME`, read by `notebooklm-py`); an explicit `NOTEBOOKLM_HOME` wins. Treat it like a password.
 
 ### Scheduling (`deploy/`)
 * `run_topic.sh` assumes the virtualenv is `venv3.13/` in the project root, reads the data dir from `PODCAST_DATA_DIR` (default `data/`, resolved before it `cd`s to the project), takes a lock shared by all podcasts (`.podcast.lock` in the project, exit 75 = skipped; one NotebookLM account), stops a run after 4 h, and logs to `<data dir>/logs/`. Extra arguments are forwarded to `podcast run`, so `run_topic.sh "<topic>" --until screen --no-state` tests the exact cron path.
+* Both scripts source `common.sh`: `PODCAST_DATA_DIR` (resolved before any `cd`; a missing folder exits 2 instead of being created) and the login-folder rule: `<data dir>/notebooklm/` becomes `NOTEBOOKLM_HOME` unless that is already set. `load_config` applies the same rule for manual runs; keep the three in sync. Each login folder needs its own keepalive line.
 * `keepalive.sh` runs every 20 minutes; `notebooklm-py` recommends 15 to 20 minutes, and a looser cadence can let the login expire. Cron runs with a minimal environment: test with `env -i HOME=$HOME PATH=/usr/bin:/bin deploy/run_topic.sh …`.
 * Topic names in the crontab must match `name:` in the data dir's `config.yaml` exactly.
 

@@ -6,7 +6,7 @@ from podcast.cli import main
 from podcast.config import DEFAULT_DATA_DIR, ConfigError, load_config, load_secrets, resolve_data_dir
 
 MINIMAL = "topics: [{name: T, keywords: [x]}]\n"
-NAMES = ("PODCAST_TEST_A", "PODCAST_TEST_B", "PODCAST_TEST_C", "PODCAST_TEST_D")
+NAMES = ("PODCAST_TEST_A", "PODCAST_TEST_B", "PODCAST_TEST_C", "PODCAST_TEST_D", "NOTEBOOKLM_HOME")
 
 
 @pytest.fixture(autouse=True)
@@ -87,3 +87,18 @@ def test_data_dir_is_the_config_folder_and_relative_to_the_current_folder(data, 
 def test_cli_reports_config_errors(tmp_path):
     with pytest.raises(SystemExit, match="configuration error"):
         main(["--data-dir", str(tmp_path / "missing"), "screen"])
+
+
+def test_notebooklm_folder_in_the_data_dir_becomes_the_login_folder(data):
+    load_config(data)
+    assert "NOTEBOOKLM_HOME" not in os.environ  # no folder: the library's ~/.notebooklm
+    (data / "notebooklm").mkdir()
+    load_config(data)
+    assert os.environ["NOTEBOOKLM_HOME"] == str(data / "notebooklm")
+
+
+def test_explicit_notebooklm_home_wins_over_the_data_dir_folder(data, monkeypatch):
+    (data / "notebooklm").mkdir()
+    monkeypatch.setenv("NOTEBOOKLM_HOME", "/explicit")
+    load_config(data)
+    assert os.environ["NOTEBOOKLM_HOME"] == "/explicit"

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_DIR = ROOT / "data"  # used when no --data-dir is given (the cron setup relies on it)
 CONFIG_NAME, SECRETS_NAME, DOTENV_NAME = "config.yaml", "secrets.yaml", ".env"
+NOTEBOOKLM_DIR = "notebooklm"  # optional login folder in the data dir (else the library's ~/.notebooklm)
 
 log = logging.getLogger(__name__)
 
@@ -168,6 +169,9 @@ def load_config(data_dir: Path | str | None = None) -> Config:
                           f"(or pass the right --data-dir)")
     load_dotenv(data_dir / DOTENV_NAME)  # does not override variables already set in the environment
     os.environ.update(load_secrets(data_dir / SECRETS_NAME))
+    # same convention as deploy/common.sh, so manual runs and cron use the same login; an explicit setting wins
+    if not os.environ.get("NOTEBOOKLM_HOME") and (data_dir / NOTEBOOKLM_DIR).is_dir():
+        os.environ["NOTEBOOKLM_HOME"] = str(data_dir / NOTEBOOKLM_DIR)
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if "data_dir" in raw:
         raise ConfigError(f"{path}: data_dir is no longer an option; the data dir is the folder that holds "
