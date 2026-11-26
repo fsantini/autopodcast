@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from notebooklm import AudioFormat, AudioLength, NotebookLMClient
+from notebooklm.options import ClientConfig, WebBackendConfig, WebSessionOptions, WebTransportOptions
 
 from .config import NotebookLMConfig, Topic
 from .models import Episode, Paper
@@ -141,9 +142,20 @@ async def build_episode_with(client, cfg: NotebookLMConfig, topic: Topic, papers
                 log.warning("could not delete notebook %s: %s", nb.id, e)
 
 
+HTTP_TIMEOUT = 60  # seconds per request (connections are slow while NotebookLM processes PDFs)
+SESSION_KEEPALIVE = 600  # refresh the login every 10 minutes during the long generation wait
+
+
+def client_config() -> ClientConfig:
+    """notebooklm-py >= 0.8 settings object (the old timeout=/keepalive= arguments are deprecated)."""
+    return ClientConfig(backend=WebBackendConfig(
+        transport=WebTransportOptions(read_timeout=HTTP_TIMEOUT, write_timeout=HTTP_TIMEOUT, pool_timeout=HTTP_TIMEOUT),
+        session=WebSessionOptions(keepalive_interval=SESSION_KEEPALIVE)))
+
+
 def build_episode(cfg: NotebookLMConfig, topic: Topic, papers: list[Paper], out_dir: Path,
                   day: date | None = None) -> Episode:
     async def run():
-        async with NotebookLMClient.from_storage(profile=cfg.profile, timeout=60, keepalive=600) as client:
+        async with NotebookLMClient.from_storage(profile=cfg.profile, config=client_config()) as client:
             return await build_episode_with(client, cfg, topic, papers, out_dir, day or date.today())
     return asyncio.run(run())

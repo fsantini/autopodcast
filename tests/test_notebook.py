@@ -147,3 +147,10 @@ async def test_generation_retries_then_succeeds(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="audio generation failed"):
         await build_episode_with(c2, cfg(), TOPIC, papers(), tmp_path, date(2026, 10, 13))
     assert c2.deleted == ["nb1"]
+
+
+def test_client_config_matches_the_previous_timeout_and_keepalive():
+    from podcast.notebook import client_config
+    web = client_config().backend
+    assert (web.transport.read_timeout, web.transport.write_timeout, web.transport.pool_timeout) == (60, 60, 60)
+    assert web.session.keepalive_interval == 600
